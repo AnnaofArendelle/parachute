@@ -4,6 +4,12 @@ This file lists the changes a user would notice. The format follows [Keep a Chan
 
 ## Unreleased
 
+## 0.2.1 - 2026-12-28
+
+### Fixed
+
+- Pictures of a scrolled page are no longer blank. On a 2x (Retina) screen, 0.2.0 saved blank pictures of such pages, replays drew them, and in `basic` mode the model was shown them. In the other modes, on any screen and since 0.1.0, the picture the model gets when it asks for one was blank once the page had been scrolled.
+
 ## 0.2.0 - 2026-12-28
 
 ### Breaking

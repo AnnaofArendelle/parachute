@@ -400,7 +400,8 @@ def test_the_page_keeps_the_screens_scale_and_pictures_are_one_to_one():
     class Bus(EventBus):
         async def send(self, method, params=None, session=None, timeout=30):
             sent.append((method, params))
-            return {"sessionId": "S", "frameTree": {"frame": {"id": "F"}}, "result": {"value": 2}, "data": ""}
+            return {"sessionId": "S", "frameTree": {"frame": {"id": "F"}}, "result": {"value": 2}, "data": "",
+                    "cssVisualViewport": {"pageX": 0, "pageY": 0}}
 
     async def go():
         tab = await Tab.attach(Bus(), "T")
@@ -409,6 +410,28 @@ def test_the_page_keeps_the_screens_scale_and_pictures_are_one_to_one():
     asyncio.run(go())
     assert dict(sent)["Emulation.setDeviceMetricsOverride"]["deviceScaleFactor"] == 0
     assert dict(sent)["Page.captureScreenshot"]["clip"]["scale"] == 0.5
+
+
+@pytest.mark.parametrize(("density", "scale"), [(2, 1.0), (1, 0.6), (2, 0.6)])
+def test_a_scaled_picture_is_of_the_part_of_the_page_on_screen(density, scale):
+    # Its clip stayed at the top of the page, so every such picture of a scrolled page was blank.
+    class Bus(EventBus):
+        async def send(self, method, params=None, session=None, timeout=30):
+            sent.append((method, params))
+            return {"cssVisualViewport": {"pageX": 300, "pageY": 1400}, "cssContentSize": {"height": 4000}, "data": "",
+                    "result": {}}
+
+    async def go():
+        tab = tab_on(Bus())
+        tab.density = density
+        tab.loaded.set()
+        await tab.screenshot(scale=scale)
+        await tab.screenshot(full_page=True)
+    sent = []
+    asyncio.run(go())
+    screen, page = (p["clip"] for m, p in sent if m == "Page.captureScreenshot")
+    assert (screen["x"], screen["y"], screen["scale"]) == (300, 1400, scale / density)
+    assert (page["x"], page["y"], page["height"]) == (0, 0, 4000)
 
 
 def test_the_mark_of_a_page_comes_from_the_page_and_a_page_that_cannot_be_read_has_none():

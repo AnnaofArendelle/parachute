@@ -661,6 +661,9 @@ class Tab:
         with contextlib.suppress(CDPError, TimeoutError):   # a page between documents has nothing to mask yet
             await asyncio.gather(*(self.evaluate(MASK_JS, timeout=1, session=sid) for sid in (self.session, *self.frames)))
         async with self.input_lock:
+            if "clip" in params and not full_page:     # a clip is placed on the page, not on the screen
+                at = (await self.send("Page.getLayoutMetrics", timeout=timeout))["cssVisualViewport"]
+                params["clip"].update(x=at["pageX"], y=at["pageY"])
             r = await self.send("Page.captureScreenshot", params, timeout=timeout)
         return base64.b64decode(r["data"])
 
