@@ -1,6 +1,6 @@
 # Benchmarks
 
-Every number here comes from committed eval rows. The current figures are label `v0.4` (18 December 2026, evening, after the speed work measured against Hermes's browser tools on everyday tasks); the `v0.3` tables from that morning and the `v0.2` tables (16 December) are kept below them. To run and render the short-task tables again:
+Every number here comes from committed eval rows. Labels such as `v0.4` name rounds of evals, not releases of Parachute. The current figures are label `v0.4` (18 December 2026, evening, after the speed work measured against Hermes's browser tools on everyday tasks); the `v0.3` tables from that morning and the `v0.2` tables (16 December) are kept below them. To run and render the short-task tables again:
 
 ```bash
 parachute eval --only wiki-game,form,books,wiki-search --modes basic,standard,fast,unlimited --repeat 3 --label v0.4
@@ -42,7 +42,7 @@ Across the twelve tasks run live on both sides, Parachute fast took 157.9 s (186
 - signin-handoff checks a capability only: with `--gate` on a public test login, the run hands the password field to the caller and types nothing. Its rows are not published: the hand-off comes from a plugin of the maintainer's own; without it, a run's typing into the password field is refused (cap-secret-refuse, label `v0.4-no-plugins`).
 - Hermes's runs and Parachute's `before` runs were made in the same hour; the `v0.4` runs two to three hours later, when the endpoint was slower (see Short tasks). slow-page is 1.9 s slower than `before` (two of three runs took a second step) and gh-facts 0.7 s, both outside their `before` range and both still about half Hermes's time.
 - gh-facts first checked for the latest commit message, which changes with every commit; the `v0.4` runs check that the answer gives stars and issues. Every run of both sides passed either way.
-- What changed is in [`CHANGELOG.md`](CHANGELOG.md) under Unreleased. The order list lost to a turn spent asking for the rest of a 9,925-character page, a detour into one order's details for a total the site does not show, and a 190-token table as the answer; it now takes one step.
+- What changed is in [`CHANGELOG.md`](CHANGELOG.md) under 0.2.0. The order list lost to a turn spent asking for the rest of a 9,925-character page, a detour into one order's details for a total the site does not show, and a 190-token table as the answer; it now takes one step.
 
 ## Short tasks
 

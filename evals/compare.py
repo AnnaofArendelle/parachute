@@ -173,6 +173,9 @@ def main() -> int:
     ap.add_argument("--cdp", default=os.environ.get("PARACHUTE_CDP", "http://127.0.0.1:9222"))
     ap.add_argument("--report", nargs="+", metavar="ROWS", help="only render the table from these rows files")
     args = ap.parse_args()
+    if not Path(args.tasks).is_file():
+        ap.error(f"no task list at {args.tasks}: the one behind the published rows reads signed-in accounts and is not "
+                 "in the public repo. Pass --tasks FILE, in the form of evals/tasks.json")
     if args.report:
         rows = [json.loads(line) for f in args.report for line in Path(f).read_text().splitlines() if line.strip()]
         print(report(rows, load_tasks(args.tasks, args.only), args.label if args.label else None))

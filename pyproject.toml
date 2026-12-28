@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "parachute-cli"
-version = "0.1.0"
+version = "0.2.0"
 description = "Skydive for the rest of us. Up to 6x faster Chrome tasks with any model, from one CLI your agent can call."
 readme = "README.md"
 license = "MIT"
@@ -18,7 +18,8 @@ classifiers = [
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
-  "Operating System :: OS Independent",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
   "Topic :: Internet :: WWW/HTTP :: Browsers",
 ]
 dependencies = ["websockets>=12", "httpx>=0.27"]
@@ -32,6 +33,7 @@ parachute = "parachute.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/andrewmlu/parachute"
+Documentation = "https://github.com/andrewmlu/parachute/blob/main/docs/usage.md"
 Changelog = "https://github.com/andrewmlu/parachute/blob/main/CHANGELOG.md"
 Issues = "https://github.com/andrewmlu/parachute/issues"
 

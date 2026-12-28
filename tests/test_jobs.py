@@ -6,8 +6,10 @@ import io
 import json
 import os
 import sys
+from pathlib import Path
+from types import SimpleNamespace
 
-from parachute import cli, jobs
+from parachute import __version__, cli, jobs
 from parachute.agent import Result
 
 
@@ -63,7 +65,8 @@ def test_resume_starts_from_the_last_page_with_the_steps_so_far(tmp_path, monkey
     monkeypatch.setattr(jobs, "start", fake_start)
     assert jobs.resume("r2", {"timeout_s": 30}) == {"id": "r3"}
     assert started["task"] == {"goal": "count", "start": "https://a.test/3"} and started["resumed_from"] == "r2"
-    assert started["opts"] == {"mode": "fast", "timeout_s": 30, "history": ["1. click Next → 2"], "notes": []}
+    notes = started["opts"].pop("notes")
+    assert started["opts"] == {"mode": "fast", "timeout_s": 30, "history": ["1. click Next → 2"]} and "loaded again" in notes[0]
 
 
 def test_steer_and_stop_reach_a_live_run_once_each_and_status_reads_at_a_glance(tmp_path, monkeypatch, capsys):
@@ -165,6 +168,39 @@ def test_no_goal_is_a_usage_error(capsys):
         assert e.code == 2 and "give a goal" in capsys.readouterr().err
 
 
+def test_a_mistake_in_the_command_prints_one_line_and_exits_2(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PARACHUTE_RUNS", str(tmp_path))
+    broken, no_goal = tmp_path / "broken.json", tmp_path / "no-goal.json"
+    broken.write_text("{goal")
+    no_goal.write_text('{"start": "https://a.test"}')
+    for argv, says in ((["status", "nope"], "no run 'nope'"), (["wait", "nope"], "no run 'nope'"),
+                       (["run", "--task", str(tmp_path / "none.json")], "none.json: No such file"),
+                       (["run", "--task", str(broken)], "is not JSON"), (["start", "--task", str(no_goal)], "with a goal"),
+                       (["replay", str(tmp_path / "none.jsonl")], "none.jsonl: No such file")):
+        assert cli.main(argv) == 2
+        err = capsys.readouterr().err
+        assert says in err and err.count("\n") == 1
+
+
+def test_a_sandbox_that_blocks_chrome_or_the_run_folder_is_named(monkeypatch, capsys):
+    import urllib.error
+
+    from parachute import cdp
+
+    def refuse(*_, **__):
+        raise urllib.error.URLError(PermissionError(1, "Operation not permitted"))
+    monkeypatch.setattr(cdp.urllib.request, "urlopen", refuse)
+    assert cli.main(["run", "x"]) == 4 and "sandbox" in capsys.readouterr().err
+    assert cli.main(["doctor", "--api", "openrouter"]) == 4
+    out = capsys.readouterr().out
+    assert "sandbox" in out and "--user-data-dir" not in out          # starting another Chrome would not help
+
+    def locked(*_):
+        raise PermissionError(1, "Operation not permitted", "/home/u/.parachute/runs")
+    monkeypatch.setattr(jobs, "record", locked)
+    assert cli.main(["start", "x"]) == 4 and "PARACHUTE_RUNS" in capsys.readouterr().err
+
+
 def test_doctor_says_what_to_fix_without_calling_anything(capsys):
     code = cli.main(["doctor", "--cdp", "http://127.0.0.1:1", "--api", "openrouter"])
     out = capsys.readouterr().out
@@ -188,10 +224,24 @@ def test_resume_carries_only_the_new_approvals(tmp_path, monkeypatch):
              {"url": "https://shop.test/checkout"})
     started = {}
     monkeypatch.setattr(jobs, "start", lambda task, opts, resumed_from=None: started.update(task=task) or {"id": "r6"})
+    (tmp_path / "r5" / "result.json").write_text(json.dumps({"id": "r5", "status": "handoff", "tab": "T1",
+                                                               "handoff": {"confirm": {"label": "Place your order", "page": "m1"}}}))
     jobs.resume("r5", {}, approve=["Place your order"])
+    assert jobs.task_from(started["task"]).stopped_at == {"label": "Place your order", "page": "m1"}
     assert started["task"]["approve"] == ["Place your order"] and started["task"]["gate"] is True
     jobs.resume("r5", {})
     assert "approve" not in started["task"]
+
+
+def test_an_approval_counts_only_in_the_tab_it_was_given_for(tmp_path, monkeypatch):
+    # A page loaded again has empty fields, so an approval given for the filled-in form is not one for this page.
+    monkeypatch.setenv("PARACHUTE_RUNS", str(tmp_path))
+    make_run(tmp_path, "r7", {"goal": "buy", "act": True}, {}, {"url": "https://shop.test/checkout"})
+    (tmp_path / "r7" / "result.json").write_text(json.dumps({"id": "r7", "status": "done", "tab": None}))
+    started = {}
+    monkeypatch.setattr(jobs, "start", lambda task, opts, resumed_from=None: started.update(task=task, opts=opts) or {"id": "r8"})
+    jobs.resume("r7", {}, approve=["Place your order"], say="now order it")
+    assert "approve" not in started["task"] and "is gone" in started["opts"]["notes"][-1] and started["task"]["goal"] == "now order it"
 
 
 def test_files_to_upload_come_from_flags_or_the_task():
@@ -241,3 +291,27 @@ def test_a_hand_off_from_run_can_be_resumed_like_one_from_start(tmp_path, monkey
 def test_a_single_file_or_approval_given_as_a_string_is_one_item():
     task = jobs.task_from({"goal": "x", "files": "cv.pdf", "approve": "Send"})
     assert task.files == ["cv.pdf"] and task.approve == ["Send"]
+
+
+def test_version_names_the_commit_it_was_installed_from(monkeypatch):
+    def installed(record):
+        monkeypatch.setattr(cli, "distribution", lambda name: SimpleNamespace(read_text=lambda file: record))
+        return cli.version()
+
+    assert installed('{"url": "u", "vcs_info": {"vcs": "git", "commit_id": "a02b49a40627"}}') == f"{__version__} (a02b49a)"
+    assert installed('{"url": "u", "dir_info": {}}') == installed(None) == __version__   # from a folder, or a package index
+
+
+def test_usage_lists_every_command_and_flag_and_no_other():
+    import argparse
+    import re
+
+    from parachute.cli import parser
+    top = parser()
+    commands = next(a for a in top._actions if isinstance(a, argparse._SubParsersAction)).choices
+    flags = {o for p in (top, *commands.values()) for a in p._actions for o in a.option_strings} - {"-h", "--help"}
+    usage = (Path(__file__).parents[1] / "docs/usage.md").read_text()
+    section = usage.split("\n## Commands and flags\n")[-1].split("\n## ")[0]
+    listed = set(re.findall(r"(?<![\w-])--?[a-z][a-z-]*", section)) - {"--help"}
+    assert listed == flags
+    assert set(re.findall(r"^\| `([a-z]+)[ `]", section.split("\n### ")[0], re.M)) == set(commands)

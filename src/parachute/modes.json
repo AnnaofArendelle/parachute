@@ -1,5 +1,5 @@
 {
-  "about": "Throughput modes. Each key is a setting the agent loop reads; edit values or add a mode. README.md (Modes) says what each setting does; BENCHMARKS.md has the measured speed of each mode.",
+  "about": "Throughput modes. Each key is a setting the agent loop reads; edit values or add a mode. docs/usage.md (Modes) says what each setting does; BENCHMARKS.md has the measured speed of each mode.",
   "modes": {
     "basic": {
       "about": "Ordinary computer use: a screenshot every turn, one action per turn, clicks by pixel, fixed waits.",

@@ -26,7 +26,7 @@ The core is one loop in `src/parachute/agent.py`. It reads the page, streams one
 
 ## Speed and cost claims
 
-Every speed or cost figure comes from `parachute eval` rows committed under `evals/results/`. A change to the loop, the page read, the waits or the prompts needs a new eval run. Update the tables in `README.md`, `BENCHMARKS.md` and `llms.txt` from `parachute report`, and label anything not measured as an estimate.
+Every speed or cost figure comes from `parachute eval` rows committed under `evals/results/`. A change to the loop, the page read, the waits or the prompts needs a new eval run. Update the tables in `README.md`, `docs/usage.md`, `BENCHMARKS.md` and `llms.txt` from `parachute report`, and label anything not measured as an estimate.
 
 ## Commits
 

@@ -17,7 +17,7 @@ from pathlib import Path
 import httpx
 
 from . import __version__
-from .cdp import SetupError
+from .cdp import BadArgument, SetupError
 
 APIS = {
     # name: wire format, base URL, where the credential comes from
@@ -112,7 +112,7 @@ class Decider:
         self.api, self.model, self.wire = api, model, spec["wire"]
         self.base_url = (base_url or spec["base_url"] or "").rstrip("/")
         if not self.base_url:
-            raise ValueError(f"--base-url is required for api {api!r}")
+            raise BadArgument(f"--base-url is required for api {api!r}")
         self.headers = {"User-Agent": f"parachute/{__version__}", "Accept": "text/event-stream"}
         if spec.get("auth") == "codex":
             token, account = codex_token(auth_file)

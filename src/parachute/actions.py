@@ -97,8 +97,10 @@ ACTIONS_HELP = """Reply with one JSON object and nothing else: {"actions": [acti
 {"key": "Enter" or "Control+A"}   {"hover": N}   {"scroll": "down"} (, "at": N inside a box)   {"back": true}
 {"goto": "https://..."}
 {"wait": 1 or "text to wait for"}
-{"look": true}                              attach a screenshot to your next turn, when the text is not enough
-{"read": "all"}                             show the whole page text on your next turn, to read a long list at once
+{"look": true}                              attach a screenshot to your next turn, when the text is not enough;
+                                            {"click": [x, y]} then clicks that point of it, for what has no number
+{"read": "all"}                             show the whole page text, with every item of its lists drawn, on your next
+                                            turn; asked again, it shows what is new or was left (no scrolling needed)
 {"find": "text"}                            show every place the text appears on this page, to read what is
                                             not in the part you are shown (to click a link, just name its text).
                                             Results show on your next turn only, so note what you need from them.
@@ -108,7 +110,8 @@ ACTIONS_HELP = """Reply with one JSON object and nothing else: {"actions": [acti
                                             leaving or scrolling on (counts, values, items read, which page you are
                                             on); your notes are shown on every turn
 {"keep": "what it shows"}                   mark this page as one that holds what the task asks for, so the caller
-                                            gets its full-page picture (e.g. a confirmation, a result, a total)
+                                            gets its full-page picture (e.g. a confirmation, a result, a total);
+                                            the page you are on when you say done is kept without it
 {"done": "answer"}                          the task is finished: the answer, or "done". Answer from what the
                                             pages showed (notes, this page, find results), not from memory, giving
                                             every fact asked for in plain short lines (no table, no preamble).
@@ -117,6 +120,11 @@ ACTIONS_HELP = """Reply with one JSON object and nothing else: {"actions": [acti
                                             other pages to check it
 {"fail": "why"}                             the task cannot be finished (a robot check, a sign-in wall, the thing
                                             does not exist); never to give up while options remain"""
+
+# What ends a run, the only help the last step gets: a step spent looking on there loses all that was found.
+LAST_HELP = """This is the run's last step, and only an answer counts on it. Reply with one JSON object and nothing else:
+{"actions": [action, ...]}. The actions:
+""" + ACTIONS_HELP[ACTIONS_HELP.index('{"done"'):]
 
 BATCH_RULES = {
     "one": "Give exactly one action per turn.",
@@ -147,7 +155,9 @@ EXTRA_HELP = {
 }
 
 
-def instructions(read: str, batch: str, extra: tuple[str, ...] = ()) -> str:
+def instructions(read: str, batch: str, extra: tuple[str, ...] = (), last: bool = False) -> str:
     intro = IMAGE_INTRO if read == "image" else TEXT_INTRO
+    if last:
+        return intro + "\n\n" + LAST_HELP + ("\n" + EXTRA_HELP["save"]) * ("save" in extra)
     help_ = ACTIONS_HELP + "".join("\n" + EXTRA_HELP[x] for x in extra)
     return intro + "\n\n" + help_ + "\n\n" + BATCH_RULES[batch]

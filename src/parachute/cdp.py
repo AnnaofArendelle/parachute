@@ -19,6 +19,21 @@ class CDPError(RuntimeError):
 
 class SetupError(RuntimeError):
     """Something to fix before any run can work, such as Chrome or the model sign-in; the message says what to do."""
+    code = 4                 # the command's exit code
+
+
+class BadArgument(SetupError):
+    """What the caller passed can't be used: a run id, a task file or a flag."""
+    code = 2
+
+
+def no_chrome(endpoint: str, e: Exception) -> str:
+    """Why Chrome could not be reached, and what to do about it."""
+    if isinstance(getattr(e, "reason", e), PermissionError):       # Chrome may well be running
+        return (f"this command is not allowed to connect to Chrome at {endpoint}: a sandbox, such as Codex's, is "
+                "blocking it. Allow it network access, or run it outside the sandbox")
+    return (f"can't reach Chrome at {endpoint}: start Chrome with --remote-debugging-port=9222 (see the README), or "
+            "point --cdp at one that is running")
 
 
 def _version(endpoint: str) -> dict:
@@ -44,8 +59,7 @@ class CDP:
                 url = (await asyncio.to_thread(_version, endpoint))["webSocketDebuggerUrl"]
             ws = await websockets.connect(url, max_size=None, ping_interval=None)
         except (OSError, ValueError, KeyError, websockets.WebSocketException) as e:
-            raise SetupError(f"can't reach Chrome at {endpoint}: start Chrome with --remote-debugging-port=9222 "
-                             "(see the README), or point --cdp at one that is running") from e
+            raise SetupError(no_chrome(endpoint, e)) from e
         return cls(ws)
 
     async def send(self, method: str, params: dict | None = None, session: str | None = None,

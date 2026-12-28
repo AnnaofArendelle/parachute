@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+import re
 from pathlib import Path
 
-from parachute.agent import Runner, Task, mode_settings
+from parachute import agent
+from parachute.agent import FINAL, RISKY, UNNAMED, Runner, Task, mode_settings
 from parachute.browser import ActionError, Observation
 from parachute.capture import Recorder, load
 from parachute.models import Reply, Usage
@@ -16,6 +18,7 @@ class FakeTab:
     def __init__(self, pages: dict[str, list[str]], start: str):
         self.pages, self.page = pages, start
         self.nav_count = 0
+        self.downloads: dict = {}
         self.target_id = "TAB12345678"
         self.clicks: list[str] = []
         self.typed: list[str] = []
@@ -40,7 +43,7 @@ class FakeTab:
     async def ready(self):
         pass
 
-    async def observe(self):
+    async def observe(self, whole=False):
         links = self.pages[self.page]
         text = " ".join(f"[{i}]{name}" for i, name in enumerate(links))
         return Observation(url=f"https://wiki.test/{self.page}", title=self.page, text=text,
@@ -90,7 +93,7 @@ class FakeTab:
         return self.nav_count
 
     async def label_at(self, x, y):
-        return self.pages[self.page][int(x // 10)]
+        return self.pages[self.page][int(x // 10)], False
 
     async def focus_clear(self, i):
         pass
@@ -104,6 +107,12 @@ class FakeTab:
     async def wait_text(self, text, timeout=15):
         self.waited_for.append(text)
         return text.lower() in " ".join(self.pages[self.page]).lower()
+
+    async def state(self):
+        return getattr(self, "mark", f"mark of {self.page}")
+
+    async def wait_change(self, seconds):
+        self.paused = [*getattr(self, "paused", []), seconds]
 
     async def finish_downloads(self, wait=5):
         return getattr(self, "downloads", [])
@@ -527,10 +536,87 @@ def test_the_gate_stops_at_an_unapproved_risky_click_and_hands_it_to_the_caller(
     result, tab, decider, _ = run("fast", [reply], task=task, pages=CART, start="Item")
     assert tab.clicks == ["Add to Cart"] and not result.done and result.status == "handoff"
     assert result.handoff == {"confirm": {"label": "Buy Now", "url": "https://wiki.test/Add to Cart",
-                                          "tab": "TAB12345678", "step": 1}}
+                                          "tab": "TAB12345678", "step": 1, "page": "mark of Add to Cart"}}
     assert "--approve 'Buy Now'" in result.reason and "stopped for the caller's approval" in result.history[0]
     assert result.usage["input"] == 1000                     # the reply the gate stopped is still counted
     assert "stop the run until the caller approves" in decider.prompts[0]
+
+
+STORE = {"Shop": ["Add to cart", "Cart", "Post-it notes, assorted colours, large pack"], "Cart": ["Proceed to checkout", "Checkout"],
+        "Checkout": ["Name", "Place your order"], "Post-it notes, assorted colours, large pack": ["Buy Now"]}
+
+
+def test_a_run_that_acts_goes_up_to_the_final_step_and_stops_there_for_the_caller():
+    plan = json.dumps({"actions": [{"click": "Add to cart"}, {"click": "Cart"}, {"click": "Proceed to checkout"},
+                                   {"click": "Checkout"}, {"type": "Name", "text": "A"}, {"click": "Place your order"}, {"done": "x"}]})
+    result, tab, decider, _ = run("fast", [plan], pages=STORE, start="Shop", task=Task(goal="order it", act=True))
+    assert tab.clicks == ["Add to cart", "Cart", "Proceed to checkout", "Checkout", "Name"] and "fill the cart" in decider.prompts[0]
+    assert result.status == "handoff" and result.handoff["confirm"]["label"] == "Place your order"
+    plan = json.dumps({"actions": [{"click": STORE["Shop"][2]}, {"click": "Buy Now"}, {"done": "x"}]})   # a title, then a button
+    result, tab, _, _ = run("fast", [plan], pages=STORE, start="Shop", task=Task(goal="buy it", act=True, approve=["buy now"]))
+    assert result.status == "done" and tab.clicks[-1] == "Buy Now"
+
+
+def test_an_approval_is_refused_once_the_page_it_was_given_for_has_changed():
+    plan = json.dumps({"actions": [{"click": "Place your order"}, {"done": "ordered"}]})
+    for now, pressed in (("m1", ["Place your order"]), ("m2", [])):
+        tab = FakeTab(STORE | {"Place your order": []}, "Checkout")
+        tab.mark = now
+        task = Task(goal="order it", act=True, approve=["Place your order"], stopped_at={"label": "Place your order", "page": "m1"})
+        result = asyncio.run(Runner(task, ScriptedDecider([plan]), mode_settings("fast"), tab, None).run())
+        assert tab.clicks == pressed and result.status == ("done" if pressed else "handoff")
+    assert result.handoff["confirm"]["changed"] is True and result.handoff["confirm"]["page"] == "m2"
+    assert "the page changed since" in result.reason and "the page changed since" in result.history[0]
+
+
+def test_a_run_that_acts_stops_at_every_kind_of_final_step_and_not_at_the_ones_before_it():
+    final = ["Send", "Post", "Pay $12", "Reserve now", "Book", "Book now", "Submit", "Delete photo", "Cancel order", "Follow", "Buy Now",
+             "Subscribe & Save", "Confirm and pay", "Complete booking", "Place bid", "Transfer", "Create account", "Share", "Request refund",
+             # Labels met on real sites.
+             "BOOK NOW", "Place Order", "Submit question", "PayPal", "Venmo", "Google Pay", "START A NEW SUBSCRIPTION", "Enter a Lottery",
+             "Redeem a gift card", "Report", "Upvote", "Book a table", "Confirm one-time purchase"]
+    before = ["Sign in", "Add to cart", "Proceed to checkout", "Continue", "Next", "Cancel", "Save changes", "Booking details", "Search",
+              "Add to registry", "7:00 PM", "Log in", "Apply",
+              "ONE-TIME PURCHASE", "Continue to Checkout", "FIND A STORE", "Track Your Order", "Rare Book Room", "Reservations"]
+    assert [x for x in final if not FINAL.search(x)] == [] and [x for x in before if FINAL.search(x)] == []
+    assert all(RISKY.search(x) for x in ("Reserve now", "Transfer", "Cancel order", "Sign in", "Add to cart", "Proceed to checkout"))
+
+
+def test_a_long_link_that_starts_with_a_final_step_is_no_title():
+    long = "Pay $45.00 now and finish your booking"
+    result, tab, _, _ = run("fast", [json.dumps({"actions": [{"click": long}, {"done": "x"}]})], pages={"Trip": [long], long: []},
+                            start="Trip", task=Task(goal="x", act=True))
+    assert result.status == "handoff" and tab.clicks == []
+
+
+def test_a_run_that_acts_stops_at_a_button_with_no_name_and_at_enter_in_a_chat_box():
+    class Chat(FakeTab):
+        async def point(self, i):
+            return {**await super().point(i), "tag": "BUTTON", "button": True, "label": "" if i == 1 else "Search box"}
+    for action, search, label in (({"click": 1}, False, UNNAMED), ({"key": "Enter"}, False, "Enter"), ({"key": "Enter"}, True, None)):
+        tab = Chat({"Chat": ["Search box", "icon"]}, "Chat")
+        async def pressed(i=None, search=search):
+            return {"label": "", "editable": True, "form": False, "search": search}
+        tab.pressed = pressed
+        decider = ScriptedDecider([json.dumps({"actions": [action, {"done": "x"}]})])
+        result = asyncio.run(Runner(Task(goal="say hi", act=True), decider, mode_settings("fast"), tab, None).run())
+        assert ((result.handoff or {}).get("confirm") or {}).get("label") == label and result.status == ("handoff" if label else "done")
+
+
+def test_a_date_goes_into_its_field_as_a_value_and_a_download_link_is_clicked_once():
+    class Form(FakeTab):
+        async def point(self, i):
+            return {**await super().point(i), "tag": "INPUT" if i == 0 else "A", "type": "date" if i == 0 else "", "goes": i == 1, "hit": True}
+        async def set_value(self, i, kind, text):
+            self.dated = (i, kind, text)
+        async def mouse_click(self, x, y):
+            self.downloads["g1"] = {}
+        async def dom_click(self, i):
+            raise AssertionError("clicked twice")
+    tab = Form({"Form": ["Date", "Label"]}, "Form")
+    decider = ScriptedDecider([json.dumps({"actions": [{"type": "Date", "text": "2027-01-09"}, {"click": "Label"}, {"done": "x"}]})])
+    result = asyncio.run(Runner(Task(goal="x"), decider, mode_settings("fast"), tab, None).run())
+    assert tab.dated == (0, "date", "2027-01-09") and result.status == "done"
 
 
 def test_an_approval_never_overrides_a_plugin_that_refuses_the_click(monkeypatch):
@@ -591,6 +677,16 @@ def test_the_model_never_types_into_a_secret_field():
     assert tab.typed == ["A Person"] and tab.clicks == ["Name on card"]     # the card field was never touched
     assert "refused to type into a card-number field (Card number)" in decider.prompts[1]
     assert "credential store" in decider.prompts[1]
+
+
+def test_a_run_that_acts_leaves_the_card_to_the_caller_and_names_its_empty_fields_at_the_stop():
+    pay = {"Pay": ["Name", ' input card-number "Card number"', "Pay now\n$10.00"]}
+    result, tab, _, _ = run("fast", [json.dumps({"actions": [{"type": "Name", "text": "A"}, {"click": "Pay now\n$10.00"}]})],
+                            task=Task(goal="pay", act=True), pages=pay, start="Pay")
+    assert result.handoff["confirm"]["label"] == "Pay now $10.00" and result.handoff["confirm"]["empty"] == ["card-number"]
+    result, tab, _, _ = run("fast", [json.dumps({"actions": [{"type": "Card number", "text": "4111"}]})],
+                            task=Task(goal="pay", act=True), pages={"Pay": ["Card number"]}, start="Pay")
+    assert tab.typed == [] and result.status == "handoff" and result.handoff["vault"]["kind"] == "card-number"
 
 
 def test_a_click_on_a_file_input_is_refused_so_no_file_picker_opens():
@@ -698,17 +794,14 @@ def test_a_page_seen_before_says_so_so_the_model_does_not_go_round_in_a_loop():
 
 
 def test_wait_for_text_goes_on_when_it_shows_and_fails_the_plan_when_it_does_not():
-    slept = []
     replies = [json.dumps({"actions": [{"wait": "rome"}, {"wait": "Atlantis"}, {"click": "Rome"}]}),
                json.dumps({"actions": [{"wait": 2}, {"wait": "3"}, {"done": "ok"}]})]
     tab = FakeTab(PAGES, "Italy")
     decider = ScriptedDecider(replies)
-    async def sleep(seconds):
-        slept.append(seconds)
-    asyncio.run(Runner(Task(goal="x"), decider, mode_settings("fast"), tab, None, sleep=sleep).run())
+    asyncio.run(Runner(Task(goal="x"), decider, mode_settings("fast"), tab, None).run())
     assert tab.waited_for == ["rome", "Atlantis"] and tab.clicks == []      # the plan stopped at the missing text
     assert "failed: 'Atlantis' did not appear within 15 s" in decider.prompts[1]
-    assert slept == [2.0, 3.0]                                             # numbers still wait seconds
+    assert tab.paused == [2.0, 3.0]                       # at most that many seconds, and no longer than the page changes
 
 
 def test_hover_points_at_an_element_and_a_combo_with_enter_is_guarded_like_enter():
@@ -857,7 +950,8 @@ def test_the_read_after_a_run_ends_runs_no_plugin_so_its_outcome_stands(monkeypa
     gated, *_ = run("fast", [json.dumps({"actions": [{"click": "Italy"}, {"click": "Delete"}]})],
                     task=Task(goal="x", gate=True), pages={"Item": ["Italy"], "Italy": ["Delete"]}, start="Item")
     assert gated.status == "handoff" and gated.handoff == {"confirm": {"label": "Delete", "step": 1,
-                                                                       "tab": "TAB12345678", "url": "https://wiki.test/Italy"}}
+                                                                       "tab": "TAB12345678", "url": "https://wiki.test/Italy",
+                                                                       "page": "mark of Italy"}}
 
 
 def test_a_resumed_run_counts_the_items_already_in_its_file(tmp_path):
@@ -866,3 +960,141 @@ def test_a_resumed_run_counts_the_items_already_in_its_file(tmp_path):
     replies = [json.dumps({"actions": [{"save": [{"n": 2}, {"n": 3}]}]}), json.dumps({"actions": [{"done": "ok"}]})]
     result, _, decider, _ = run("fast", replies, task=Task(goal="g", out=str(out)))
     assert result.saved == 3 and "save 1 item (1 already saved, skipped; 3 saved so far)" in decider.prompts[1]
+
+
+class LazyTab(FakeTab):
+    """A page whose list is drawn whole only by a whole read."""
+
+    async def observe(self, whole=False):
+        obs = await super().observe()
+        self.wholes = [*getattr(self, "wholes", []), whole]
+        obs.text = "\n".join(f"item {k:03d} " + "x" * 90 for k in range(300 if whole else 5))
+        obs.partial = not whole
+        return obs
+
+
+def lazy(replies, **task):
+    decider, tab = ScriptedDecider([json.dumps({"actions": a}) for a in replies]), LazyTab(PAGES, "Pizza")
+    result = asyncio.run(Runner(Task(goal="g", **task), decider, mode_settings("fast"), tab, None).run())
+    return result, decider, tab
+
+
+def test_read_all_draws_the_whole_list_and_the_next_one_reads_on(monkeypatch):
+    # A run that asked again and again to read all of a long list was shown the same first 20,000 characters each time;
+    # one that moved on by scrolling was never shown the items between two windows.
+    def shown(prompts):
+        return [{int(n) for n in re.findall(r"item (\d{3}) x{90}", p)} for p in prompts]
+    _, decider, _ = lazy([[{"read": "all"}], [{"done": "x"}]])
+    assert [len(x) for x in shown(decider.prompts)] == [5, 300] and "that is the whole page" in decider.prompts[1]
+    monkeypatch.setattr(agent, "READ_ALL", 20000)                          # a page longer than one part
+    _, decider, _ = lazy([[{"read": "all"}], [{"scroll": "down"}, {"read": "all"}], [{"read": "all"}], [{"done": "x"}]])
+    first, second, again = shown(decider.prompts)[1:]
+    assert first | second == set(range(300)) and first & second and "read all for the next part" in decider.prompts[1]
+    assert "that is the whole page" in decider.prompts[2] and "that is the whole page" not in decider.prompts[1]
+    assert 0 in again                                                      # with nothing left to show, from the top again
+
+
+def test_a_list_that_grows_is_read_on_from_where_it_grew(tmp_path):
+    # A page that adds 50 items to its list at each "View More", above 78,000 characters of terms, and writes its count anew above
+    # it. Each click started the read from the top again, so runs used up their steps on text already read.
+    class Growing(LazyTab):
+        async def observe(self, whole=False):
+            obs, n = await super().observe(), 100 * (1 + len(self.clicks))
+            items = [f"[{k + len(self.clicks)}]item {k:03d} " + "x" * 90 for k in range(n)]
+            obs.text = "\n".join([f"{n} shown " * len(self.clicks), *items, "[9]View More", *(f"term {k} " + "y" * 90 for k in range(700))])
+            obs.partial = False
+            return obs
+    replies = [[{"click": "Italy"}, {"read": "all"}], [{"click": "Italy"}, {"read": "all"}], [{"note": "n"}], [{"done": "x"}]]
+    decider, tab = ScriptedDecider([json.dumps({"actions": a}) for a in replies]), Growing({"Pizza": ["Italy"]}, "Pizza")
+    asyncio.run(Runner(Task(goal="g", out=str(tmp_path / "o")), decider, mode_settings("fast"), tab, None).run())
+    new = [[int(n) for n in re.findall(r"item (\d{3})", p)] for p in decider.prompts]
+    assert [(len(x), x[-1]) for x in new[:1]] == [(100, 99)] and "term 699" in decider.prompts[0]
+    for shown, start in ((new[1], 100), (new[2], 200)):
+        assert set(range(start, start + 100)) <= set(shown) and len(shown) < 150
+    assert all("View More" in p and "term 50" not in p for p in decider.prompts[1:3])
+    assert len(decider.prompts[3]) < 5000                                  # nothing new, and not asked for: the usual window
+
+
+def test_a_new_row_made_of_words_seen_before_is_still_new():
+    rows = [f"Dec {i % 3}\nGrocer\n${i % 7}.00" for i in range(3000)]
+    before, text = "\n".join(rows[:1500]), "\n".join(rows)
+    part, end = agent.unread(text, agent.plain_lines(before))
+    assert part.endswith("…(new from here)…\n" + text[len(before) + 1:]) and len(part) < len(text) - len(before) + 2000
+    assert end == len(text) and part.startswith("\n…(shown before)…\n")
+    assert agent.unread(text, agent.plain_lines(text)) == ("", len(text))
+
+
+def test_a_run_that_saves_items_reads_a_list_whole_before_it_moves_on(tmp_path):
+    save = [{"save": {"name": "item 000"}}, {"done": "all saved"}]
+    result, decider, tab = lazy([save], out=str(tmp_path / "a.jsonl"))
+    assert result.done and tab.wholes[0] and "item 100" in decider.prompts[0]         # as the page loads
+    # After a click that changes the list in place (a sort) it is read as it stands, which may be in part: what was saved
+    # from that is kept, and the rest of the plan waits for the whole list.
+    result, decider, tab = lazy([[{"click": "Search Wikipedia"}], save, [{"save": {"name": "item 150"}}, {"done": "all saved"}]], out=str(tmp_path / "b.jsonl"))
+    assert tab.wholes[:3] == [True, False, True] and "item 100" not in decider.prompts[1] and "item 100" in decider.prompts[2]
+    assert result.done and result.saved == 2 and "read in part" in result.history[1]
+
+
+def test_find_looks_in_the_whole_list_before_it_says_not_found():
+    # A name was not found on a page that said it showed every result but had drawn only half of them.
+    result, decider, _ = lazy([[{"find": "item 280"}], [{"done": "x"}]])
+    assert 'Found "item 280" 1 time' in decider.prompts[1] and "item 280" in result.history[0]
+
+
+def test_what_a_run_says_it_saved_is_counted_from_what_it_wrote(tmp_path):
+    out = tmp_path / "rows.jsonl"
+    rows = [{"name": "A"}, {"name": "B"}]
+    replies = [json.dumps({"actions": [{"read": "all"}]}), json.dumps({"actions": [{"save": rows}, {"read": "all"}]}),
+               json.dumps({"actions": [{"save": rows}, {"done": "Saved 4 items. C had no price."}]})]
+    result, _, decider, _ = run("fast", replies, task=Task(goal="save", out=str(out)))
+    assert result.answer.startswith(f"2 items are in {out.resolve()}") and result.saved == len(out.read_text().splitlines()) == 2
+    assert result.answer.endswith(f"in {out.resolve()}. Saved 4 items. C had no price.")
+    assert "say no count" in decider.prompts[0]
+
+
+def test_the_last_step_is_for_the_answer_and_the_run_still_says_it_ran_out():
+    # A run had every price it was asked for by step 19 of 25, was told at steps 23 to 25 to end, looked on, and
+    # ended with nothing. Told to answer, 22 runs did, with lists cut short, and each said it was done.
+    look = json.dumps({"actions": [{"find": "Rome"}, {"click": "Italy"}]})
+    result, _, decider, _ = run("fast", [look, look, json.dumps({"actions": [{"done": "Rome; price not shown"}]})],
+                                max_steps=3, pages={"Pizza": ["Italy"], "Italy": ["Italy", "Rome"]})
+    assert result.answer == "Rome; price not shown" and result.status == "max_steps" and not result.done
+    assert "3 steps" in result.reason and "unparsed" not in result.history[-1]
+    seen = decider.instructions
+    assert '{"done"' in seen and '{"fail"' in seen and '{"click"' not in seen and '{"find"' not in seen
+
+
+LOGIN = {"Trip": ["Log in"], "Log in": ["Einloggen", "Hilfe"]}
+
+
+class LoginTab(FakeTab):
+    async def point(self, i):
+        p = await super().point(i)
+        return {**p, "signin": p["label"] == "Einloggen"}
+
+
+def test_a_button_that_signs_in_is_the_callers_to_press_whatever_its_label_says():
+    # A password manager may have filled the form, and a site may lock an account after a few attempts.
+    def go(actions, **task):
+        tab, decider = LoginTab(LOGIN, "Trip"), ScriptedDecider([json.dumps({"actions": actions}), json.dumps({"actions": [{"done": "x"}]})])
+        r = asyncio.run(Runner(Task(goal="g", **task), decider, mode_settings("fast"), tab, None).run())
+        return r, tab.clicks, decider
+    r, clicks, _ = go([{"click": "Log in"}, {"click": "Einloggen"}], act=True)       # a link to the sign-in page is no attempt
+    assert r.status == "handoff" and clicks == ["Log in"] and r.handoff["confirm"]["label"] == "Einloggen"
+    assert r.handoff["confirm"]["signin"] is True and "press it in the open tab, then run parachute resume" in r.reason
+    r, clicks, _ = go([{"click": "Log in"}, {"click": "Hilfe"}, {"done": "x"}], act=True)
+    assert clicks == ["Log in", "Hilfe"] and r.done
+    r, clicks, _ = go([{"click": "Log in"}, {"click": "Einloggen"}, {"click": "Einloggen"}], act=True, approve=["Einloggen"])
+    assert clicks == ["Log in", "Einloggen"] and r.status == "handoff"               # an approval is one attempt
+    _, clicks, decider = go([{"click": 0}, {"click": "Einloggen"}], approve=["Log in"])
+    assert clicks == ["Log in"] and "read-only: refused to click 'Einloggen'" in decider.prompts[1]
+
+
+def test_an_ordinary_continue_button_goes_through_and_another_providers_account_is_left_alone():
+    # A rule on the label's words stopped such buttons, and missed "Google" and "Connect with Google". It is now the model's.
+    for label in ("Continue with this address", "Continue with standard rate"):
+        for act in (True, False):
+            _, tab, decider, _ = run("fast", [json.dumps({"actions": [{"click": label}, {"done": "x"}]})], pages={"P": [label]}, start="P",
+                                     task=Task(goal="g", act=act))
+            assert tab.clicks == [label]
+            assert not act or "Never sign in through another provider's account" in decider.prompts[0]

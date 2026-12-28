@@ -1,9 +1,13 @@
 """Tab's navigation bookkeeping, driven by recorded CDP event sequences (no browser)."""
 
 import asyncio
+import json
 import time
 
-from parachute.browser import SAME_TAB_JS, Tab
+import pytest
+
+from parachute import browser
+from parachute.browser import SAME_TAB_JS, ActionError, Tab
 
 
 class EventBus:
@@ -103,6 +107,8 @@ class RecordingCDP(EventBus):
         self.sent.append((method, params or {}))
         self.by_session = getattr(self, "by_session", [])
         self.by_session.append((session, method))
+        if "devicePixelRatio" in (params or {}).get("expression", ""):
+            return {"result": {"value": 1}}
         return {"Target.createTarget": {"targetId": "T"}, "Target.attachToTarget": {"sessionId": "S"},
                 "Page.getFrameTree": {"frameTree": {"frame": {"id": "F"}}},
                 "Page.getLayoutMetrics": {"cssContentSize": {"height": 900}},
@@ -348,3 +354,120 @@ def test_a_number_written_as_text_names_a_page_link_before_an_element_number():
     assert asyncio.run(tab.resolve("2")) == 7
     assert asyncio.run(tab.resolve("3")) == 3 and asyncio.run(tab.resolve(4)) == 4
     assert asyncio.run(tab.resolve("2", fields_only=True)) == 2       # typing into "2" means field 2, not a link
+
+
+def test_a_frame_from_another_site_is_read_in_place_and_clicked_where_it_stands():
+    # A support chat in such a frame was one line of the page's text, with nothing in it to read or press.
+    chat = {"url": "https://chat.test/w?id=1", "text": "Mia: hi\n[0] input Message\n[1] button Send\nsee [2] and [note]",
+            "elements": [{"at": 8}, {"at": 26}]}
+    page = {"url": "https://shop.test", "title": "Help", "text": "[0] link Home\n[frame: https://chat.test/w]\nFooter", "scroll": {},
+            "elements": [{"at": 0}, {"at": 43}]}
+
+    class Bus(EventBus):
+        async def send(self, method, params=None, session=None, timeout=30):
+            if method == "DOM.getFrameOwner":
+                return {"backendNodeId": 7}
+            if method == "DOM.getBoxModel":
+                return {"model": {"content": [100, 200, 500, 200, 500, 600, 100, 600]}}
+            code = (params or {}).get("expression", "")
+            if "__pcLanded" in code:             # the click never reaches the frame
+                return {"result": {"value": False}}
+            value = chat["url"] if code == "location.href" else {"x": 10, "y": 20, "goes": True, "label": "Send"} \
+                if browser.POINT_JS in code else chat if session == "C" else page
+            return {"result": {"value": value}}
+    tab = tab_on(Bus())
+    tab.frames["C"] = ("CF", "S")
+
+    async def go():
+        await tab.read_frames(page)
+        p = await tab.point(1001)
+        assert await tab.mouse_click(p["x"], p["y"]) is False
+        return p
+    p = asyncio.run(go())
+    tab.frames.clear()                                                   # a page may drop a frame at any moment
+    with pytest.raises(ActionError, match="element 1001 is gone"):
+        asyncio.run(tab.point(1001))
+    assert "[frame: https://chat.test/w]\nMia: hi\n[1000] input Message\n[1001] button Send" in page["text"]
+    assert page["text"].endswith("[end of frame]\nFooter") and "[note]" in page["text"]
+    assert page["text"][page["elements"][1]["at"]:] == "Footer"          # what follows the frame is still found
+    assert (p["x"], p["y"], p["goes"]) == (110, 220, False) and tab.acted_in == "C" and tab.where(1) == ("S", 1)
+
+
+def test_the_page_keeps_the_screens_scale_and_pictures_are_one_to_one():
+    # With the scale forced to 1, a Retina display laid a chat's frame out twice as wide and clicks in it missed.
+    sent = []
+
+    class Bus(EventBus):
+        async def send(self, method, params=None, session=None, timeout=30):
+            sent.append((method, params))
+            return {"sessionId": "S", "frameTree": {"frame": {"id": "F"}}, "result": {"value": 2}, "data": ""}
+
+    async def go():
+        tab = await Tab.attach(Bus(), "T")
+        tab.loaded.set()
+        await tab.screenshot()
+    asyncio.run(go())
+    assert dict(sent)["Emulation.setDeviceMetricsOverride"]["deviceScaleFactor"] == 0
+    assert dict(sent)["Page.captureScreenshot"]["clip"]["scale"] == 0.5
+
+
+def test_the_mark_of_a_page_comes_from_the_page_and_a_page_that_cannot_be_read_has_none():
+    # The script was sent without being called: every page had the same mark, so an approval outlived any change.
+    class Page(EventBus):
+        says = "a"
+
+        async def send(self, method, params=None, session=None, timeout=30):
+            return {"result": {"value": self.says} if params["expression"].endswith("})()") else {}}
+    bus = Page()
+    tab = tab_on(bus)
+    one = asyncio.run(tab.state())
+    bus.says = "b"
+    assert asyncio.run(tab.state()) != one
+    bus.says = None
+    with pytest.raises(browser.CDPError):
+        asyncio.run(tab.state())
+
+
+class LazyPage(RecordingCDP):
+    """A list of 50 boxes, each filled only once the viewport has reached it; batches more are added at its end, each when
+    the viewport reaches that."""
+
+    def __init__(self, batches=0):
+        super().__init__()
+        self.view, self.drawn, self.count, self.batches, self.y = 800, 5, 50, batches, 640
+
+    async def send(self, method, params=None, session=None, timeout=30):
+        r = await super().send(method, params, session, timeout)
+        js = (params or {}).get("expression", "")
+        if method == "Emulation.setDeviceMetricsOverride":
+            self.view = params["height"]
+            self.drawn = max(self.drawn, min(self.count, self.view // 300))
+        elif "new Event('scroll')" in js:
+            if self.view >= self.count * 300 and self.batches:        # added only when the page hears a scroll
+                self.batches, self.count = self.batches - 1, self.count + 50
+        elif js.startswith(f"({browser.OBSERVE_JS})"):
+            return {"result": {"value": {"url": "u", "title": "t", "elements": [], "text": f"{self.drawn} items", "view": self.view,
+                                         "scroll": {"y": self.y, "height": self.count * 300, "viewport": 800}}}}
+        elif js.startswith(f"({browser.EXTENT_JS})"):
+            return {"result": {"value": [self.count * 300, self.drawn, self.y]}}
+        elif "scrollTo" in js:
+            self.y = json.loads(js.rsplit("(", 1)[1].rstrip(")"))
+        return r
+
+
+def test_a_whole_read_draws_a_list_that_fills_in_only_where_it_is_on_screen():
+    # A page had 49 items in its list and 5 in its text, and a run saved the 5 as the list.
+    async def go(page):
+        tab = await Tab.open(page)
+        part = await tab.observe()
+        page.y = 640
+        return part, await tab.observe(whole=True), page
+
+    part, whole, page = asyncio.run(go(LazyPage()))
+    assert part.text == "5 items" and part.partial
+    assert whole.text == "50 items" and not whole.partial and not whole.growing
+    assert page.view == 800 and page.y == 640                      # the page is left as it was
+    _, whole, _ = asyncio.run(go(LazyPage(batches=2)))             # what reaching the end adds is read too
+    assert whole.text == "150 items"
+    _, whole, page = asyncio.run(go(LazyPage(batches=1000)))       # a feed without end: read so far, and said so
+    assert whole.growing and page.view == 800

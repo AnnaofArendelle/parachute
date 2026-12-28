@@ -7,10 +7,12 @@ import asyncio
 import json
 import os
 import sys
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
 from . import __version__
 from .agent import MODES, run
+from .cdp import BadArgument, SetupError
 from .models import APIS
 
 DEFAULT_CDP = os.environ.get("PARACHUTE_CDP", "http://127.0.0.1:9222")
@@ -31,7 +33,12 @@ def add_model_args(p: argparse.ArgumentParser):
     p.add_argument("--save-dir", default=DEFAULT_SAVE,
                    help="where frames and page reads are kept; 'none' keeps nothing (default: %(default)s)")
     p.add_argument("--max-steps", type=int, default=25, help="stop after this many model turns (default: 25)")
-    p.add_argument("--viewport", default="1280x800", help="tab size, WxH")
+    p.add_argument("--viewport", type=size, default="1280x800", help="tab size, WxH (default: %(default)s)")
+
+
+def size(text: str) -> tuple[int, int]:
+    w, h = (int(v) for v in text.lower().split("x"))
+    return w, h
 
 
 def parse_sets(pairs: list[str]) -> dict:
@@ -46,7 +53,7 @@ def parse_sets(pairs: list[str]) -> dict:
 
 
 def common(args) -> dict:
-    w, h = (int(v) for v in args.viewport.lower().split("x"))
+    w, h = args.viewport
     return dict(**parse_sets(args.set), mode=args.mode, api=args.api, model=args.model, base_url=args.base_url, auth_file=args.auth_file,
                 cdp_url=args.cdp, save_dir=None if args.save_dir == "none" else args.save_dir,
                 max_steps=args.max_steps, width=w, height=h, effort=args.effort)
@@ -60,8 +67,13 @@ def read_tasks(args) -> list[dict]:
         try:
             data = json.loads(raw)
         except ValueError:
-            data = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            try:
+                data = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            except ValueError as e:
+                raise BadArgument(f"--task {args.task} is not JSON: {e}") from None
         tasks = data if isinstance(data, list) else [data]
+        if not tasks or not all(isinstance(t, dict) and t.get("goal") for t in tasks):
+            raise BadArgument(f"--task {args.task}: each task is a JSON object with a goal")
     elif args.goal:
         tasks = [{"goal": args.goal}]
     else:
@@ -69,7 +81,7 @@ def read_tasks(args) -> list[dict]:
         raise SystemExit(2)
     flags = {"start": args.start, "hints": args.hints, "id": args.id if args.id != "task" else None,
              "no_goto": args.no_goto or None, "read_only": args.read_only, "approve": args.approve,
-             "gate": args.gate or None, "files": args.file, "out": args.out}
+             "gate": args.gate or None, "act": args.act or None, "files": args.file, "out": args.out}
     return [{"id": f"task{i + 1}" if len(tasks) > 1 else "task", **t, **{k: v for k, v in flags.items() if v is not None}}
             for i, t in enumerate(tasks)]
 
@@ -202,7 +214,7 @@ def cmd_resume(args) -> int:
     from . import jobs
     extra = {k: v for k, v in {"timeout_s": args.timeout, "max_cost": args.max_cost,
                                 "max_steps": args.max_steps}.items() if v is not None}
-    print(json.dumps(jobs.resume(args.run, extra, approve=args.approve)))
+    print(json.dumps(jobs.resume(args.run, extra, approve=args.approve, say=args.say)))
     return 0
 
 
@@ -219,7 +231,6 @@ def cmd_eval(args) -> int:
 
 
 def cmd_replay(args) -> int:
-    from .cdp import SetupError
     from .replay import render
     try:
         import PIL  # noqa: F401
@@ -256,7 +267,7 @@ CHROME = {"darwin": '"/Applications/Google Chrome.app/Contents/MacOS/Google Chro
 
 def cmd_doctor(args) -> int:
     """Check Chrome and the model sign-in without spending anything; say how to fix each problem."""
-    from .cdp import SetupError, _version
+    from .cdp import _version, no_chrome
     from .models import Decider
     ok = True
     try:
@@ -265,7 +276,9 @@ def cmd_doctor(args) -> int:
     except (OSError, ValueError) as e:
         ok = False
         chrome = CHROME.get(sys.platform, "google-chrome")
-        print(f"fix   no Chrome at {args.cdp} ({e}). Start one with a profile of its own:\n"
+        blocked = isinstance(getattr(e, "reason", e), PermissionError)      # a sandbox: another Chrome won't help
+        print(f"fix   {no_chrome(args.cdp, e)}" if blocked else
+              f"fix   no Chrome at {args.cdp} ({e}). Start one with a profile of its own:\n"
               f"      {chrome} --remote-debugging-port=9222 --user-data-dir=$HOME/.parachute/chrome")
     try:
         Decider(api=args.api, model=args.model, base_url=args.base_url, auth_file=args.auth_file)
@@ -282,16 +295,36 @@ def cmd_modes(args) -> int:
     return 0
 
 
+def version() -> str:
+    """The version, with the commit it was built from when it was installed from git, which pip and uv record then."""
+    try:
+        source = json.loads(distribution("parachute-cli").read_text("direct_url.json") or "{}")
+    except PackageNotFoundError:
+        source = {}
+    commit = source.get("vcs_info", {}).get("commit_id")
+    return f"{__version__} ({commit[:7]})" if commit else __version__
+
+
+class Version(argparse.Action):
+    """--version, worked out only when asked, so no other command reads the install record."""
+
+    def __call__(self, parser, *_):
+        print(f"parachute {version()}")
+        parser.exit()
+
+
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="parachute", description="Parachute: Skydive for the rest of us. It does a task in a "
-                                "background Chrome tab and returns the answer.")
-    p.add_argument("--version", action="version", version=f"parachute {__version__}")
+                                "background Chrome tab and returns the answer.",
+                                epilog="Every command and flag: https://github.com/andrewmlu/parachute/blob/main/docs/usage.md")
+    p.add_argument("--version", action=Version, nargs=0,
+                   help="show the version, and the commit when installed from git, and exit")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def task_args(r):
         r.add_argument("goal", nargs="?", help="what to do, in plain words")
         r.add_argument("--task", metavar="FILE", help="task(s) as JSON instead: an object, an array or one per line "
-                       "(keys goal, start, hints, id, no_goto, read_only, approve, gate, files, out); '-' reads stdin")
+                       "(keys goal, start, hints, id, no_goto, read_only, approve, gate, act, files, out); '-' reads stdin")
         r.add_argument("--start", help="URL to open first")
         r.add_argument("--hints", help="tips for the model")
         r.add_argument("--id", default="task", help="label for the saved log")
@@ -303,6 +336,10 @@ def parser() -> argparse.ArgumentParser:
                        "read-only run would refuse, once, by its exact label (repeat the flag for more)")
         r.add_argument("--gate", action="store_true", help="at a risky click not approved, stop with status handoff "
                        "(handoff.confirm says what and where) instead of refusing it; resume ID --approve TEXT goes on")
+        r.add_argument("--act", action="store_true", help="do the task up to its last step (forms, carts, "
+                       "checkouts), and stop with status handoff at a click that spends, sends, posts, books, submits, deletes or "
+                       "cancels, unless --approve names it (resume ID --approve TEXT goes on), and at a button that "
+                       "signs in, for you to press in the open tab (then resume ID)")
         r.add_argument("--file", action="append", metavar="PATH", help="a file the run may upload (repeatable); "
                        "it can upload no other")
         r.add_argument("--out", metavar="FILE", help="a JSON-lines file for the items the run saves, for more than fit "
@@ -331,7 +368,7 @@ def parser() -> argparse.ArgumentParser:
                                                      "or its result"),
                               ("wait", cmd_wait, "block until a started run ends and print its result as JSON"),
                               ("resume", cmd_resume, "carry on a run that stopped, from its steps so far, in the tab "
-                                                     "a hand-off left open or from its last page"),
+                                                     "a hand-off left open or from its last page; prints a new id to wait on"),
                               ("steer", cmd_steer, "tell a running run something; it reads it at its next step"),
                               ("stop", cmd_steer, "stop a running run at its next step (status stopped)"),
                               ("page", cmd_page, "the page a run is on or stopped on (a fresh full-page screenshot "
@@ -345,6 +382,8 @@ def parser() -> argparse.ArgumentParser:
             c.add_argument("--max-steps", type=int)
             c.add_argument("--approve", action="append", metavar="TEXT", help="approve a risky click by its label, "
                            "such as the one a gate stopped at (repeatable)")
+            c.add_argument("--say", metavar="TEXT", help="what to do next: a new task in the same tab for a run that "
+                           "had finished (start it with --keep-tab), else a word on the one it had")
         if name == "status":
             c.add_argument("--json", action="store_true", help="print JSON instead of text")
             c.add_argument("-f", "--follow", action="store_true", help="keep printing as the run moves, until it ends")
@@ -406,15 +445,24 @@ def parser() -> argparse.ArgumentParser:
 
 
 def main(argv=None) -> int:
-    from .cdp import SetupError
     args = parser().parse_args(argv)
     try:
         return args.func(args)
-    except SetupError as e:                       # Chrome or the sign-in: one line saying what to do, no traceback
-        if getattr(args, "json", False):
-            print(json.dumps({"status": "error", "reason": str(e)}))
-        print(f"parachute: {e}", file=sys.stderr)
-        return 4
+    except SetupError as e:             # Chrome, the sign-in or an argument: one line saying what to do, no traceback
+        why, code = str(e), e.code
+    except OSError as e:                # a file the command was given, or a folder it keeps runs or captures in
+        if not e.filename:
+            raise
+        why, code = f"can't use {e.filename}: {e.strerror}", 4
+        if isinstance(e, FileNotFoundError):
+            code = 2
+        elif isinstance(e, PermissionError):
+            why += (". Under a sandbox, such as Codex's, point $PARACHUTE_RUNS and --save-dir at a folder it may write, "
+                    "or run parachute outside it")
+    if getattr(args, "json", False):
+        print(json.dumps({"status": "error", "reason": why}))
+    print(f"parachute: {why}", file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":

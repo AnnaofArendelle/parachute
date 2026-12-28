@@ -22,9 +22,10 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .agent import Result, Task, cost_usd, run
+from .cdp import BadArgument
 from .models import Usage
 
-TASK_FIELDS = ("goal", "start", "hints", "id", "no_goto", "read_only", "approve", "gate", "files", "out")
+TASK_FIELDS = ("goal", "start", "hints", "id", "no_goto", "read_only", "approve", "gate", "act", "stopped_at", "files", "out")
 # Exit codes, for run, wait and the job process alike.
 EXIT = {"done": 0, "failed": 1, "max_steps": 1, "timeout": 3, "over_budget": 3, "stopped": 3, "error": 4, "running": 5,
         "died": 4, "handoff": 6}
@@ -82,7 +83,7 @@ def start(task: dict, options: dict, resumed_from: str | None = None) -> dict:
 def folder(run_id: str) -> Path:
     d = runs_dir() / run_id
     if not (d / "job.json").exists():
-        raise FileNotFoundError(f"no run {run_id!r} in {runs_dir()}")
+        raise BadArgument(f"no run {run_id!r} in {runs_dir()}; parachute runs lists them")
     return d
 
 
@@ -127,20 +128,38 @@ def wait(run_id: str, timeout: float | None = None) -> dict:
     return status(run_id)
 
 
-def resume(run_id: str, options: dict | None = None, approve: list[str] | None = None) -> dict:
+def resume(run_id: str, options: dict | None = None, approve: list[str] | None = None, say: str | None = None) -> dict:
     """Start a new run that carries on from where this one got to: its steps so far, in the tab it left open (after a
     hand-off) or else from its last page in a new tab. approve gives the new run the caller's approvals; those the
-    first run had are not carried over, used or not."""
+    first run had are not carried over, used or not. In a run that stops for approval they count only in the tab it
+    left open, and for the step it stopped at only while the page stands as it did: loaded again, or with another
+    value in a field or another amount on it, it is not the page the caller approved. say tells it what to do next:
+    the whole task for a run that had finished (the next message of a chat, in the tab --keep-tab left), else a word
+    on the one it had."""
     d = folder(run_id)
     job = json.loads((d / "job.json").read_text())
     progress = json.loads((d / "progress.json").read_text()) if (d / "progress.json").exists() else {}
-    left_open = status(run_id).get("tab")
+    before = status(run_id)
+    left_open = before.get("tab")
     task = {**job["task"], "start": None if left_open else progress.get("url") or job["task"].get("start")}
     task.pop("approve", None)
+    task["stopped_at"] = (before.get("handoff") or {}).get("confirm")
+    if not task["stopped_at"]:
+        del task["stopped_at"]
+    notes = list(progress.get("notes", []))
+    if not left_open:
+        notes.append("The page was loaded again for this run: what was typed or chosen on it before is gone, so check "
+                     "every field before going on.")
+    if not left_open and (task.get("act") or task.get("gate")):
+        approve = None       # it was given for the page as it stood; the run stops at the step again, filled in afresh
     if approve:
         task["approve"] = list(approve)
+    if say and before["status"] == "done":
+        task["goal"] = say
+    elif say:
+        task["hints"] = f"{task.get('hints') or ''}\nFrom whoever started this run, follow it: {say}".strip()
     opts = {**job["options"], **(options or {}), "history": progress.get("history", []),
-            "notes": progress.get("notes", []), **({"tab": left_open} if left_open else {})}
+            "notes": notes, **({"tab": left_open} if left_open else {})}
     return start(task, opts, resumed_from=run_id)
 
 
