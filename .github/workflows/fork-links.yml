@@ -1,0 +1,68 @@
+name: Update fork links after upstream sync
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  links:
+    if: github.repository == 'AnnaofArendelle/parachute' && !github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM: andrewmlu/parachute
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Check whether this push incorporated new upstream commits
+        id: sync
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git fetch --no-tags "https://github.com/${UPSTREAM}.git" refs/heads/main
+          shared=$(git merge-base HEAD FETCH_HEAD)
+          if git merge-base --is-ancestor "$shared" "$BEFORE"; then
+            echo 'No new upstream commits in this push.'
+          else
+            test "$?" -eq 1
+            echo 'synced=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Redirect repository references in tracked text files
+        if: steps.sync.outputs.synced == 'true'
+        shell: python3 -I {0}
+        run: |
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          source = re.escape(os.environ['UPSTREAM'].encode())
+          target = os.environ['GITHUB_REPOSITORY'].encode()
+          pattern = re.compile(rb'(?<![\w.-])' + source + rb'(?=(?:\.git)?(?:\.(?![\w.-])|[^\w.-]|$))', re.I)
+          # Keep automation and recorded benchmark observations intact.
+          paths = subprocess.check_output(['git', 'ls-files', '-z', '--', '.',
+                                           ':(exclude).github/workflows/**', ':(exclude)evals/results/**'])
+          for name in paths.split(b'\0'):
+              path = Path(os.fsdecode(name))
+              if not name or path.is_symlink() or not path.is_file():
+                  continue
+              original = path.read_bytes()
+              if b'\0' in original:
+                  continue
+              updated = pattern.sub(target, original)
+              if updated != original:
+                  path.write_bytes(updated)
+
+      - name: Commit only changed links
+        if: steps.sync.outputs.synced == 'true'
+        run: |
+          git add -u
+          git diff --cached --quiet && exit 0
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m 'docs: point upstream repository references to the fork'
+          git push origin HEAD:main
