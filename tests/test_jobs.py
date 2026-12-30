@@ -147,6 +147,17 @@ def test_tasks_are_read_only_unless_the_flag_or_the_task_says_otherwise():
     assert jobs.task_from({"goal": "x", "read_only": False}).read_only is False
 
 
+def test_base_url_defaults_to_environment_and_cli_overrides_it(monkeypatch):
+    monkeypatch.setenv("PARACHUTE_BASE_URL", "https://env.example/v1")
+    parse = cli.parser().parse_args
+
+    args = parse(["run", "x"])
+    assert args.base_url == "https://env.example/v1"
+
+    args = parse(["run", "x", "--base-url", "https://flag.example/v1"])
+    assert args.base_url == "https://flag.example/v1"
+
+
 def test_a_setup_problem_prints_one_line_saying_what_to_do_and_exits_4(monkeypatch, capsys):
     from parachute.cdp import CDP
 

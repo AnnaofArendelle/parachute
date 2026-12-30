@@ -24,7 +24,8 @@ def add_model_args(p: argparse.ArgumentParser):
     p.add_argument("--api", default=os.environ.get("PARACHUTE_API", "codex"), choices=list(APIS),
                    help="decision API (default: codex, your ChatGPT sign-in)")
     p.add_argument("--model", default=os.environ.get("PARACHUTE_MODEL", "gpt-6.1-terra"), help="model name (default: %(default)s)")
-    p.add_argument("--base-url", help="API base URL (required for --api chat)")
+    p.add_argument("--base-url", default=os.environ.get("PARACHUTE_BASE_URL"),
+                   help="API base URL (default: $PARACHUTE_BASE_URL; required for --api chat if unset)")
     p.add_argument("--auth-file", help="Codex auth.json to read the sign-in from (default: $CODEX_HOME/auth.json)")
     p.add_argument("--effort", help="override the mode's reasoning effort (none, low, medium, ...)")
     p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
