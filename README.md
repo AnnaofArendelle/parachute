@@ -12,7 +12,7 @@
 <p align="center">Give Parachute a goal and a start page. It does the task in a background tab of your Chrome with the model you choose, and hands back the answer as JSON.</p>
 
 <p align="center">
-  <a href="https://github.com/andrewmlu/parachute/actions/workflows/ci.yml"><img src="https://github.com/andrewmlu/parachute/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
+  <a href="https://github.com/AnnaofArendelle/parachute/actions/workflows/ci.yml"><img src="https://github.com/AnnaofArendelle/parachute/actions/workflows/ci.yml/badge.svg" alt="ci"></a>
   <a href="pyproject.toml"><img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="python 3.11+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="license: MIT"></a>
 </p>
@@ -27,7 +27,7 @@
 </p>
 
 ```bash
-uv tool install git+https://github.com/andrewmlu/parachute
+uv tool install git+https://github.com/AnnaofArendelle/parachute
 parachute run "Get from Pizza to Mona Lisa by clicking links, then give the path" \
   --start https://en.wikipedia.org/wiki/Pizza --no-goto --json
 ```
@@ -60,7 +60,7 @@ OpenAI meters [Skydive](https://help.openai.com/en/articles/20001745-using-skydi
 
 You need Python 3.11 or later, Chrome or Chromium, and a model. A ChatGPT sign-in held by [Codex](https://github.com/openai/codex) works with no API key.
 
-1. Install Parachute with the `uv` line above, or with `pip install git+https://github.com/andrewmlu/parachute`. `uv tool upgrade parachute-cli` updates it later.
+1. Install Parachute with the `uv` line above, or with `pip install git+https://github.com/AnnaofArendelle/parachute`. `uv tool upgrade parachute-cli` updates it later.
 
 2. Start a Chrome that listens on a debugging port, with a profile of its own so it never touches your everyday browser. Sign that profile in only where you want Parachute to act.
 
@@ -92,7 +92,7 @@ You need Python 3.11 or later, Chrome or Chromium, and a model. A ChatGPT sign-i
 
 5. Hand it to your agent. Any agent that can run a shell command can use Parachute, including Claude Code, Codex and Hermes Agent. For Hermes, copy [`integrations/hermes/SKILL.md`](integrations/hermes/SKILL.md) into your skills folder. For the others, paste this:
 
-   > Install Parachute with `uv tool install git+https://github.com/andrewmlu/parachute`, read its README, then use `parachute run "<goal>" --start <url> --json` for any browser task I give you, instead of clicking step by step.
+   > Install Parachute with `uv tool install git+https://github.com/AnnaofArendelle/parachute`, read its README, then use `parachute run "<goal>" --start <url> --json` for any browser task I give you, instead of clicking step by step.
 
    Codex's sandbox blocks the connection to Chrome, so let Codex run `parachute` outside it.
 

@@ -237,7 +237,7 @@ def cmd_replay(args) -> int:
         import PIL  # noqa: F401
     except ImportError:
         raise SetupError('replays need Pillow: pip install pillow, or install with the extra, '
-                         '"parachute-cli[replay] @ git+https://github.com/andrewmlu/parachute"') from None
+                         '"parachute-cli[replay] @ git+https://github.com/AnnaofArendelle/parachute"') from None
     try:
         out = render(args.log, args.out, speed=args.speed, width=args.width, fps=args.fps, title=args.title,
                      start_at=args.start_at, end_at=args.end_at)
@@ -317,7 +317,7 @@ class Version(argparse.Action):
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="parachute", description="Parachute: Skydive for the rest of us. It does a task in a "
                                 "background Chrome tab and returns the answer.",
-                                epilog="Every command and flag: https://github.com/andrewmlu/parachute/blob/main/docs/usage.md")
+                                epilog="Every command and flag: https://github.com/AnnaofArendelle/parachute/blob/main/docs/usage.md")
     p.add_argument("--version", action=Version, nargs=0,
                    help="show the version, and the commit when installed from git, and exit")
     sub = p.add_subparsers(dest="cmd", required=True)

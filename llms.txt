@@ -4,7 +4,7 @@
 
 ## Use it
 
-- Install: `uv tool install git+https://github.com/andrewmlu/parachute` (Python 3.11 or later, macOS or Linux). Update: `uv tool upgrade parachute-cli`.
+- Install: `uv tool install git+https://github.com/AnnaofArendelle/parachute` (Python 3.11 or later, macOS or Linux). Update: `uv tool upgrade parachute-cli`.
 - Start Chrome with `--remote-debugging-port=9222` and a `--user-data-dir` of its own. `parachute doctor` checks Chrome and the model sign-in and says what to fix.
 - Run a task: `parachute run "GOAL" --start URL --json`. In the background: `parachute start "GOAL" --start URL`, then `parachute wait ID`.
 - Model: a ChatGPT sign-in held by Codex needs no API key and is the only route run live. The OpenAI API, OpenRouter and any Chat Completions server are covered by request-format tests only.
@@ -30,9 +30,9 @@ With GPT-6.1 Terra on 18 December 2026. "Hermes" is Hermes Agent's browser tools
 
 ## Docs
 
-- [README](https://github.com/andrewmlu/parachute/blob/main/README.md): what it is, setup, features and limits
-- [Usage](https://github.com/andrewmlu/parachute/blob/main/docs/usage.md): every command, flag, result field and exit code
-- [How it works](https://github.com/andrewmlu/parachute/blob/main/docs/how-it-works.md)
-- [Benchmarks](https://github.com/andrewmlu/parachute/blob/main/BENCHMARKS.md)
-- [Security](https://github.com/andrewmlu/parachute/blob/main/SECURITY.md)
-- [Hermes Agent skill](https://github.com/andrewmlu/parachute/blob/main/integrations/hermes/SKILL.md)
+- [README](https://github.com/AnnaofArendelle/parachute/blob/main/README.md): what it is, setup, features and limits
+- [Usage](https://github.com/AnnaofArendelle/parachute/blob/main/docs/usage.md): every command, flag, result field and exit code
+- [How it works](https://github.com/AnnaofArendelle/parachute/blob/main/docs/how-it-works.md)
+- [Benchmarks](https://github.com/AnnaofArendelle/parachute/blob/main/BENCHMARKS.md)
+- [Security](https://github.com/AnnaofArendelle/parachute/blob/main/SECURITY.md)
+- [Hermes Agent skill](https://github.com/AnnaofArendelle/parachute/blob/main/integrations/hermes/SKILL.md)

@@ -2,7 +2,7 @@
 
 ## First run
 
-You need Python 3.11 or later and Chrome or Chromium. Install with `uv tool install git+https://github.com/andrewmlu/parachute`, and update with `uv tool upgrade parachute-cli`. Parachute runs on macOS and Linux; Windows is not supported yet.
+You need Python 3.11 or later and Chrome or Chromium. Install with `uv tool install git+https://github.com/AnnaofArendelle/parachute`, and update with `uv tool upgrade parachute-cli`. Parachute runs on macOS and Linux; Windows is not supported yet.
 
 Parachute drives a Chrome that listens on a debugging port, in background tabs that never come to the front: a link, form or `window.open` that would open a new window loads in the run's own tab instead, and a file input's native file picker is never shown. Start a Chrome with a profile of its own, so it never touches your everyday browser:
 
@@ -218,7 +218,7 @@ printf '%s\n' '{"goal": "...", "start": "https://..."}' '{"goal": "...", "start"
 
 For Hermes Agent, copy [`integrations/hermes/SKILL.md`](../integrations/hermes/SKILL.md) into your skills folder. For Claude Code or Codex, paste this prompt:
 
-> Install Parachute with `uv tool install git+https://github.com/andrewmlu/parachute`, read its README, then use `parachute run "<goal>" --start <url> --json` for any browser task I give you, instead of clicking step by step.
+> Install Parachute with `uv tool install git+https://github.com/AnnaofArendelle/parachute`, read its README, then use `parachute run "<goal>" --start <url> --json` for any browser task I give you, instead of clicking step by step.
 
 Codex runs commands in a sandbox that blocks the connection to Chrome and the folder where Parachute keeps its runs. Let Codex run `parachute` outside the sandbox. Or allow the sandbox network access, and point `PARACHUTE_RUNS` and `PARACHUTE_SAVE_DIR` at folders it can write.
 
@@ -294,7 +294,7 @@ Choose the model with `--model`. The prices behind the cost figures are in [`pri
 
 Parachute saves every page read, frame, action and decision under `--save-dir`, which defaults to `~/.parachute/captures`. Pass `--save-dir none` to keep nothing. Each run gets one `.jsonl` file with nanosecond timestamps, plus `.jpg` frames, in `<dir>/<YYYY-MM-DD>/`.
 
-Replays need Pillow, which the `replay` extra installs: `uv tool install "parachute-cli[replay] @ git+https://github.com/andrewmlu/parachute"`.
+Replays need Pillow, which the `replay` extra installs: `uv tool install "parachute-cli[replay] @ git+https://github.com/AnnaofArendelle/parachute"`.
 
 ```bash
 parachute replay RUN.jsonl --out run.gif      # or .webp, or .mp4 with ffmpeg

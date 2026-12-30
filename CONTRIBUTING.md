@@ -5,7 +5,7 @@ Pull requests are welcome. These rules apply to people and coding agents alike.
 ## Set up
 
 ```bash
-git clone https://github.com/andrewmlu/parachute.git
+git clone https://github.com/AnnaofArendelle/parachute.git
 cd parachute
 python -m venv .venv && . .venv/bin/activate
 pip install -e ".[dev,replay]"
