@@ -1,6 +1,7 @@
 name: Update fork links after upstream sync
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
 
@@ -9,7 +10,9 @@ permissions:
 
 jobs:
   links:
-    if: github.repository == 'AnnaofArendelle/parachute' && !github.event.created && !github.event.deleted
+    if: >-
+      github.repository == 'AnnaofArendelle/parachute' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || (!github.event.created && !github.event.deleted))
     runs-on: ubuntu-latest
     env:
       UPSTREAM: andrewmlu/parachute
@@ -20,6 +23,7 @@ jobs:
 
       - name: Check whether this push incorporated new upstream commits
         id: sync
+        if: github.event_name == 'push'
         env:
           BEFORE: ${{ github.event.before }}
         run: |
@@ -33,7 +37,7 @@ jobs:
           fi
 
       - name: Redirect repository references in tracked text files
-        if: steps.sync.outputs.synced == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.sync.outputs.synced == 'true'
         shell: python3 -I {0}
         run: |
           import os
@@ -59,7 +63,7 @@ jobs:
                   path.write_bytes(updated)
 
       - name: Commit only changed links
-        if: steps.sync.outputs.synced == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.sync.outputs.synced == 'true'
         run: |
           git add -u
           git diff --cached --quiet && exit 0
